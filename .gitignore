@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+logsentry-report.html
+report.html
+report-*.html

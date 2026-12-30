@@ -17,7 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="logsentry",
         description="Parse an authentication log, summarise it and flag brute-force activity.",
-        epilog="Example: python3 -m logsentry sample_auth.log --html report.html",
+        epilog="Example: python3 -m logsentry sample_auth.log --html logsentry-report.html",
     )
     parser.add_argument("path", nargs="?", default="sample_auth.log",
                         help="log file to read (default: sample_auth.log)")
@@ -28,16 +28,21 @@ def build_parser() -> argparse.ArgumentParser:
                              "(default: current year)")
     parser.add_argument("--window", type=int, default=DEFAULT_WINDOW_MINUTES,
                         metavar="MIN", help=f"detection window in minutes "
-                                            f"(default: {DEFAULT_WINDOW_MINUTES})")
+                                            f"(default: {DEFAULT_WINDOW_MINUTES}, set at "
+                                            f"the top of logsentry/analysis.py)")
     parser.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD,
                         metavar="N", help=f"failures in the window before it counts "
-                                          f"as a finding (default: {DEFAULT_THRESHOLD})")
+                                          f"as a finding (default: {DEFAULT_THRESHOLD}, set "
+                                          f"at the top of logsentry/analysis.py)")
     parser.add_argument("--top", type=int, default=5, metavar="N",
                         help="rows in the top-sources and top-accounts tables (default: 5)")
     parser.add_argument("--json", action="store_true",
                         help="print the report as JSON instead of text")
     parser.add_argument("--html", metavar="PATH",
                         help="also write a standalone HTML report to PATH")
+    parser.add_argument("--open", action="store_true",
+                        help="open the HTML report in your browser when it is written "
+                             "(implies --html logsentry-report.html if no path is given)")
     parser.add_argument("--show-malformed", action="store_true",
                         help="list the lines that could not be parsed")
     parser.add_argument("--fail-on-findings", action="store_true",
@@ -85,6 +90,9 @@ def main(argv: list[str] | None = None) -> int:
 
     findings = analyzer.detect()
 
+    if args.open and not args.html:
+        args.html = "logsentry-report.html"
+
     if args.html:
         try:
             with open(args.html, "w", encoding="utf-8") as handle:
@@ -103,6 +111,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nread {analyzer.total_lines} lines in {elapsed:.3f}s ({rate:,} lines/s)")
         if args.html:
             print(f"html report written to {args.html}")
+            if args.open:
+                import webbrowser
+
+                webbrowser.open(f"file://{args.html}")
 
     if args.fail_on_findings and findings:
         return 2

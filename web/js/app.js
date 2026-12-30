@@ -258,6 +258,11 @@
         "<p><code>success_after_failures</code> fires when a source failed repeatedly and then logged in successfully. " +
         "It only counts failures inside the window immediately before the success, because a workstation that " +
         "mistypes a password all day is not a compromise.</p>" +
+        "<p><code>account_brute_force</code> counts failures per account instead of per source, so guessing that is " +
+        "spread across several addresses still adds up. It is only reported when more than one source took part; a " +
+        "single source hammering one account is already the burst above.</p>" +
+        "<p><code>password_spray</code> fires when one source fails against many different accounts inside the window: " +
+        "one attempt per name so no account locks out, which only the number of distinct names gives away.</p>" +
         "</div></div>";
   }
 
@@ -398,9 +403,14 @@
     "<ul><li><code>brute_force</code>: at least <em>threshold</em> failures from one source inside any " +
     "<em>window</em> of minutes.</li>" +
     "<li><code>success_after_failures</code>: at least <em>threshold</em> failures from one source in the " +
-    "window immediately before a successful login.</li></ul>" +
-    "<p>The defaults are five failures inside five minutes. They are arguments rather than constants because " +
-    "the right numbers depend on the environment: five failures in five minutes is loud on a small office " +
+    "window immediately before a successful login.</li>" +
+    "<li><code>account_brute_force</code>: at least <em>threshold</em> failures against one account inside the " +
+    "window, counted across every source.</li>" +
+    "<li><code>password_spray</code>: one source failing against at least five different accounts inside the " +
+    "window.</li></ul>" +
+    "<p>The defaults are five failures inside two minutes, set in one place at the top of " +
+    "<code>logsentry/analysis.py</code> and overridable with <code>--window</code> and <code>--threshold</code>. " +
+    "The right numbers depend on the environment: five failures in two minutes is loud on a small office " +
     "network and unremarkable on a shared jump host.</p>" +
     "<h3>Privacy</h3>" +
     "<p>The server binds to 127.0.0.1 and serves one page. Your log is posted to your own machine, parsed in " +
