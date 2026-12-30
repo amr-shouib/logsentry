@@ -93,6 +93,7 @@ class Analyzer:
     failures_by_ip: Counter = field(default_factory=Counter)
     failures_by_user: Counter = field(default_factory=Counter)
     successes_by_ip: Counter = field(default_factory=Counter)
+    successes_by_user: Counter = field(default_factory=Counter)
     users: set = field(default_factory=set)
     ips: set = field(default_factory=set)
     malformed: list = field(default_factory=list)
@@ -128,6 +129,7 @@ class Analyzer:
         if entry.result == "SUCCESS":
             self.successes += 1
             self.successes_by_ip[entry.ip] += 1
+            self.successes_by_user[entry.user] += 1
             self._first_success.setdefault(entry.ip, entry.timestamp)
         else:
             self.failures += 1

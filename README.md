@@ -137,38 +137,58 @@ volume: an analyst handed the same event twice stops reading.
 What it deliberately does not do: decide that something is an attack. It reports
 the pattern, the counts and the timing, and leaves the judgement to the analyst.
 
-## Two front ends, one engine
+## The web app
 
-There is a command line tool and a local web interface. The browser is the
-interface; the Python engine does every piece of parsing and analysis for both,
-so the two can never disagree about a number.
+The week 2 deliverable is the served app. It is the same server as week 1, with
+week 2's detection as a real screen and a new look: paper, hairlines, serif
+headings, monospace data. The dark dashboard of week 1 is gone.
 
 ```bash
 python3 -m logsentry --serve
 ```
 
-That starts a local server on `127.0.0.1:8765`, opens your browser, and serves the
-app. Drop a log file on the page, paste one with `Ctrl`+`V`, or load a sample. The
-page posts the text to the engine running on your own machine and draws what
-comes back: the headline counts, every finding, every parsed event, every source,
-and every line that did not parse. The window and threshold controls re-run the
-analysis live, so you can watch a finding appear and disappear as you tighten
-them.
+That starts a local server on `127.0.0.1:8765` and opens your browser. It serves
+one page; the browser is the interface and the Python engine does every piece of
+parsing and analysis, so the two can never disagree about a number.
 
-Nothing leaves the machine: the server binds to `127.0.0.1`, the log is parsed in
-memory and never written to disk or sent anywhere. No analytics, no CDN, no build
-step.
+The rule is in the header, not buried in a config file: **≥ [5] failures / [2]
+min**, both boxes editable. Change either and the whole report re-runs, so you
+can watch a finding appear and disappear as you tighten them.
+
+Screens:
+
+- **Overview** — the headline counts, a one-line verdict, the first three
+  findings as cards with their burst timelines, and the top five sources and
+  accounts side by side.
+- **Findings** — every finding as a card: severity, the rule that fired, the
+  source or account, the count, and a dot-per-failure timeline showing how tight
+  the burst was. *Show the events* opens the evidence underneath: the window
+  used, the span in seconds, the failures per minute, how many accounts were hit,
+  and the exact log lines with their timestamps, accounts and sources.
+- **Sources** and **Accounts** — every address and every name seen, with failures,
+  successes and share of the total, as bars.
+- **Events** — every parsed line, filterable by account, source or result, paged.
+- **Malformed** — every line that did not parse, with its line number.
+- **Method** — the rules in plain language.
+
+Drop a log file on the page, paste one with `Ctrl`+`V`, or load the sample. Recent
+runs stay in the browser's local storage. Nothing leaves the machine: the server
+binds to `127.0.0.1`, the log is parsed in memory and never written to disk or
+sent anywhere. No analytics, no CDN, no build step.
+
+For demos and screenshots the app takes deep links:
+`/?sample=custom&view=findings&finding=0` loads the sample log and opens the
+first finding's evidence.
 
 ## The HTML report
 
 `--html logsentry-report.html` writes one self-contained file: inline CSS, inline
 SVG, no JavaScript, no web fonts, no network request. It opens offline and prints.
 
-Week 1's report was a dark dashboard. This one is deliberately a different
-object: a light case file, one column, paper background, a summary strip, one
-card per finding with a severity tag and a dot-per-failure timeline showing how
-tight the burst was, then the top sources and top accounts. Every number in it
-comes from the same analysis as the text report.
+It carries the same look as the app rather than week 1's dark dashboard: a light
+case file, one column, a summary strip, one card per finding with a severity tag
+and the same dot-per-failure timeline, then the top sources and top accounts.
+Every number in it comes from the same analysis as the text report.
 
 ## Supported formats
 

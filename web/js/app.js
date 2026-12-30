@@ -1,5 +1,8 @@
-/* LogSentry front end. All parsing and analysis happens in the local Python
- * engine; this file only asks it for results and draws them. */
+/* LogSentry front end.
+ *
+ * The browser never parses anything: every number comes from the local Python
+ * engine through /api/analyze. This file only draws what comes back.
+ */
 (function () {
   "use strict";
 
@@ -11,16 +14,35 @@
     page: 0,
     pageSize: 40,
     search: "",
-    resultFilter: "all"
+    resultFilter: "all",
+    open: null
   };
 
   var VIEW_TITLES = {
     overview: "Overview",
     findings: "Findings",
-    inspector: "Inspector",
     sources: "Sources",
+    accounts: "Accounts",
+    inspector: "Events",
     malformed: "Malformed lines",
     method: "Method"
+  };
+
+  var VIEW_EYEBROWS = {
+    overview: "report",
+    findings: "what crossed the rule",
+    sources: "every address seen",
+    accounts: "every account seen",
+    inspector: "parsed events",
+    malformed: "lines that did not parse",
+    method: "how it works"
+  };
+
+  var KIND_LABELS = {
+    brute_force: "Burst from one source",
+    account_brute_force: "Repeated failures against one account",
+    password_spray: "Password spraying across accounts",
+    success_after_failures: "Success after repeated failures"
   };
 
   function $(id) { return document.getElementById(id); }
@@ -36,8 +58,25 @@
     return String(iso).replace("T", " ").slice(0, 19);
   }
 
+  function clock(iso) {
+    if (!iso) return "-";
+    return String(iso).replace("T", " ").slice(11, 19);
+  }
+
   function num(n) {
     return Number(n).toLocaleString("en-US");
+  }
+
+  function share(count, total) {
+    if (!total) return "0.0%";
+    return (Math.round((count / total) * 1000) / 10).toFixed(1) + "%";
+  }
+
+  function secondsBetween(a, b) {
+    var start = new Date(String(a).replace(" ", "T"));
+    var end = new Date(String(b).replace(" ", "T"));
+    var diff = (end - start) / 1000;
+    return isNaN(diff) ? 0 : Math.max(0, diff);
   }
 
   var toastTimer = null;
@@ -47,7 +86,7 @@
     node.className = "toast" + (isError ? " err" : "");
     node.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { node.hidden = true; }, 3200);
+    toastTimer = setTimeout(function () { node.hidden = true; }, 3400);
   }
 
   /* ---------------- analysis request ---------------- */
@@ -56,7 +95,7 @@
     var body = {
       text: text,
       format: $("formatSel").value,
-      window: Number($("windowInput").value) || 5,
+      window: Number($("windowInput").value) || 2,
       threshold: Number($("thresholdInput").value) || 5,
       top: 5,
       showMalformed: true
@@ -82,9 +121,12 @@
         state.page = 0;
         state.search = "";
         state.resultFilter = "all";
+        state.open = state.deepOpen === null || state.deepOpen === undefined ? null : state.deepOpen;
+        state.deepOpen = null;
         renderAll();
         saveHistory(state.name, text, payload);
-        toast("Analysed " + num(payload.summary.totalLines) + " lines in " + payload.meta.elapsedMs + " ms");
+        toast("Analysed " + num(payload.summary.totalLines) + " lines in " +
+              payload.meta.elapsedMs + " ms · " + payload.findings.length + " finding(s)");
       })
       .catch(function (error) {
         $("viewSub").textContent = "analysis failed: " + error.message;
@@ -94,7 +136,7 @@
 
   /* ---------------- history ---------------- */
 
-  var HISTORY_KEY = "logsentry.history.v1";
+  var HISTORY_KEY = "logsentry.history.v2";
   var MAX_HISTORY = 6;
   var MAX_STORED_TEXT = 200000;
 
@@ -111,7 +153,7 @@
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
     } catch (error) {
-      /* storage full or blocked: history is a convenience, never required */
+      /* history is a convenience, never required */
     }
   }
 
@@ -154,116 +196,214 @@
     requestAnalysis(item.text, item.name);
   }
 
-  /* ---------------- views ---------------- */
+  /* ---------------- shared pieces ---------------- */
 
-  function riskOf(findings) {
+  function verdict(findings) {
     if (!findings.length) {
-      return { level: "clean", colour: "#10b981",
-               text: "No source crossed the failure threshold inside the detection window." };
+      return { word: "clear",
+               text: "No source or account crossed the rule inside the window." };
     }
     if (findings.some(function (f) { return f.severity === "high"; })) {
-      return { level: "high", colour: "#e11d48",
-               text: "A source produced a burst of failures and then authenticated successfully." };
+      return { word: "attention",
+               text: findings.length + " pattern(s) crossed the rule, at least one by a wide margin. " +
+                     "Read the burst, not the count." };
     }
-    return { level: "medium", colour: "#d97706",
-             text: "A source crossed the failure threshold inside the detection window." };
+    return { word: "watch",
+             text: findings.length + " pattern(s) crossed the rule inside the window." };
   }
 
-  function postureCard(findings) {
-    var risk = riskOf(findings);
-    var fill = Math.min(findings.length * 50, 100);
-    return '<div class="card posture">' +
-      '<div class="ring" style="background:conic-gradient(' + risk.colour + " " + fill +
-        '%, rgba(255,255,255,.06) 0)">' +
-        '<div class="inner"><span class="lvl" style="color:' + risk.colour + '">' +
-          esc(risk.level.toUpperCase()) + '</span><span class="cap">risk</span></div>' +
+  function strip(summary, findings) {
+    var cells = [
+      ["events parsed", num(summary.parsed), summary.malformed + " malformed"],
+      ["failed logins", num(summary.failed), summary.successRate + "% success rate"],
+      ["sources / accounts", summary.uniqueIps + " / " + summary.uniqueUsers,
+       "distinct addresses and names"],
+      ["patterns flagged", String(findings.length), verdict(findings).word]
+    ];
+    return '<div class="strip">' + cells.map(function (cell) {
+      return '<div class="cell"><span class="n">' + esc(cell[1]) + "</span>" +
+        '<span class="l">' + esc(cell[0]) + "</span>" +
+        '<div class="s">' + esc(cell[2]) + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  function banner(findings) {
+    var v = verdict(findings);
+    return '<div class="banner"><span class="verdict">' + esc(v.word) + "</span>" +
+      "<p>" + esc(v.text) + "</p></div>";
+  }
+
+  function timeline(finding) {
+    var events = (finding.events || []).slice();
+    if (!events.length) events = [finding.firstSeen, finding.lastSeen];
+    var start = new Date(String(events[0]).replace(" ", "T"));
+    var end = new Date(String(events[events.length - 1]).replace(" ", "T"));
+    var span = (end - start) / 1000;
+    var marks = events.map(function (moment) {
+      var at = new Date(String(moment).replace(" ", "T"));
+      var x = span > 0 ? ((at - start) / 1000 / span) * 588 + 6 : 300;
+      return '<rect x="' + x.toFixed(1) + '" y="7" width="3.4" height="12" rx="1.2" ' +
+        'fill="#b91c1c" fill-opacity="0.78"><title>' + esc(fmt(moment)) + "</title></rect>";
+    }).join("");
+    return '<div class="timeline">' +
+      '<svg viewBox="0 0 600 26" preserveAspectRatio="none" role="img" aria-label="failure times">' +
+        '<line x1="0" y1="13" x2="600" y2="13" stroke="#e3e1da" stroke-width="1"/>' + marks +
+      "</svg>" +
+      '<div class="axis"><span>' + esc(clock(events[0])) + "</span>" +
+        "<span>" + events.length + " failures</span>" +
+        "<span>" + esc(clock(events[events.length - 1])) + "</span></div></div>";
+  }
+
+  function eventsFor(finding) {
+    var entries = state.data.entries || [];
+    var from = String(finding.firstSeen).replace("T", " ");
+    var to = String(finding.lastSeen).replace("T", " ");
+    return entries.filter(function (entry) {
+      if (entry.result !== "FAILED") return false;
+      var at = String(entry.timestamp).replace("T", " ");
+      if (at < from || at > to) return false;
+      if (finding.user) return entry.user === finding.user;
+      return entry.ip === finding.ip;
+    });
+  }
+
+  function detailBlock(finding) {
+    var rows = eventsFor(finding);
+    var span = secondsBetween(finding.firstSeen, finding.lastSeen);
+    var accounts = {};
+    rows.forEach(function (entry) { accounts[entry.user] = true; });
+    var rate = span > 0 ? (rows.length / (span / 60)) : rows.length;
+
+    var grid = [
+      ["window", finding.window || (state.data.meta.window + " min")],
+      ["span", span + " s"],
+      ["failures", String(rows.length)],
+      ["rate", (Math.round(rate * 10) / 10) + " / min"],
+      ["accounts hit", String(Object.keys(accounts).length)],
+      ["source", finding.ip || "-"],
+      ["account", finding.user || "many"],
+      ["kind", finding.kind]
+    ].map(function (pair) {
+      return '<div><div class="k">' + esc(pair[0]) + "</div>" +
+        '<div class="v">' + esc(pair[1]) + "</div></div>";
+    }).join("");
+
+    var table = rows.length
+      ? "<table><thead><tr><th>Time</th><th>Account</th><th>Source</th><th>Result</th></tr></thead><tbody>" +
+        rows.slice(0, 40).map(function (entry) {
+          return '<tr><td class="mono">' + esc(fmt(entry.timestamp)) + "</td>" +
+            "<td><code>" + esc(entry.user) + "</code></td>" +
+            '<td class="mono">' + esc(entry.ip) + "</td>" +
+            '<td><span class="pill failed">FAILED</span></td></tr>';
+        }).join("") + "</tbody></table>"
+      : '<p class="empty-state">No matching events.</p>';
+
+    return '<div class="detail-grid">' + grid + "</div>" +
+      '<div style="margin-top:12px">' + table + "</div>";
+  }
+
+  function findingCard(finding, index) {
+    var label = KIND_LABELS[finding.kind] || finding.kind;
+    var subject = finding.user || finding.ip || "-";
+    var open = state.open === index;
+    return '<article class="finding ' + esc(finding.severity) + '">' +
+      '<div class="head">' +
+        '<span class="kind">' + esc(label) + "</span>" +
+        '<span class="tag ' + esc(finding.severity) + '">' + esc(finding.severity) + "</span>" +
+        '<span class="subject">' + esc(subject) + "</span>" +
+        '<span class="count">×' + esc(finding.count) + "</span>" +
       "</div>" +
-      "<div><h2>" + findings.length + " finding" + (findings.length === 1 ? "" : "s") + "</h2>" +
-      "<p>" + esc(risk.text) + "</p></div></div>";
+      '<p class="detail">' + esc(finding.detail) + "</p>" +
+      '<div class="when">' + esc(fmt(finding.firstSeen)) + " → " + esc(fmt(finding.lastSeen)) +
+        " · " + esc(finding.kind) + "</div>" +
+      '<div class="body">' + timeline(finding) + "</div>" +
+      '<button class="more" data-finding="' + index + '">' +
+        (open ? "Hide the events" : "Show the events") + "</button>" +
+      (open ? '<div class="body">' + detailBlock(finding) + "</div>" : "") +
+      "</article>";
   }
 
-  function findingsTable(findings) {
+  function findingsList(findings, limit) {
     if (!findings.length) {
-      return '<p class="empty-state">No findings above the configured threshold.</p>';
+      return '<p class="empty-state">Nothing crossed the rule. Lower the threshold or widen ' +
+        "the window to see more.</p>";
     }
-    var rows = findings.map(function (f) {
-      return "<tr>" +
-        '<td><span class="pill ' + esc(f.severity) + '">' + esc(f.severity) + "</span></td>" +
-        "<td><code>" + esc(f.kind) + "</code></td>" +
-        '<td class="mono">' + esc(f.ip) + "</td>" +
-        '<td class="mono">' + esc(f.count) + "</td>" +
-        '<td class="mono">' + esc(fmt(f.firstSeen)) + "</td>" +
-        '<td class="mono">' + esc(fmt(f.lastSeen)) + "</td>" +
-        "<td>" + esc(f.detail) + "</td></tr>";
-    }).join("");
-    return "<table><thead><tr><th>Severity</th><th>Finding</th><th>Source</th>" +
-      "<th>Count</th><th>First seen</th><th>Last seen</th><th>Detail</th></tr></thead>" +
-      "<tbody>" + rows + "</tbody></table>";
+    var slice = limit ? findings.slice(0, limit) : findings;
+    return slice.map(function (finding, index) { return findingCard(finding, index); }).join("");
   }
 
-  function counterTable(rows, label, empty) {
-    if (!rows.length) return '<p class="empty-state">' + esc(empty) + "</p>";
+  function countTable(rows, label, empty) {
+    if (!rows || !rows.length) return '<p class="empty-state">' + esc(empty) + "</p>";
+    var total = rows.reduce(function (sum, row) { return sum + row[1]; }, 0) || 1;
     var body = rows.map(function (row) {
+      var width = Math.min(100, (row[1] / total) * 100);
       return "<tr><td><code>" + esc(row[0]) + "</code></td>" +
-        '<td class="mono">' + esc(row[1]) + "</td></tr>";
+        '<td class="num">' + row[1] + "</td>" +
+        (row.length > 2 ? '<td class="num">' + row[2] + "</td>" : "") +
+        '<td class="num">' + share(row[1], total) + "</td>" +
+        '<td style="width:120px"><div class="bar"><span style="width:' + width.toFixed(1) + '%"></span></div></td>' +
+        "</tr>";
     }).join("");
-    return "<table><thead><tr><th>" + esc(label) + "</th><th>Failed logins</th>" +
-      "</tr></thead><tbody>" + body + "</tbody></table>";
+    return "<table><thead><tr><th>" + esc(label) + "</th><th class=\"num\">failed</th>" +
+      (rows[0].length > 2 ? '<th class="num">successful</th>' : "") +
+      '<th class="num">share</th><th></th></tr></thead><tbody>' + body + "</tbody></table>";
   }
+
+  /* ---------------- views ---------------- */
 
   function renderOverview() {
     var d = state.data;
-    var s = d.summary;
-    var formats = s.bySource.map(function (pair) { return pair[0]; }).join(", ") || "none";
-
-    var kpis = [
-      ["lines read", num(s.totalLines), s.malformed + " malformed"],
-      ["parsed", num(s.parsed), formats],
-      ["successful", num(s.successful), s.successRate + "% of parsed"],
-      ["failed", num(s.failed), "failed logins"],
-      ["unique users", num(s.uniqueUsers), "accounts seen"],
-      ["unique sources", num(s.uniqueIps), "source addresses"]
-    ].map(function (k) {
-      return '<div class="card kpi"><span class="n">' + k[1] + "</span>" +
-        '<span class="l">' + esc(k[0]) + '</span><div class="s">' + esc(k[2]) + "</div></div>";
-    }).join("");
-
     $("view-overview").innerHTML =
-      '<div class="kpis">' + kpis + "</div>" +
-      postureCard(d.findings) +
-      '<div class="card"><div class="card-head">Findings<span class="hint">' +
-        esc(state.name) + "</span></div>" + findingsTable(d.findings.slice(0, 4)) + "</div>" +
+      strip(d.summary, d.findings) +
+      banner(d.findings) +
+      '<div class="card"><div class="card-head">What crossed the rule' +
+        '<span class="hint">' + esc(state.name) + "</span></div>" +
+        '<div class="card-body" style="padding-top:12px">' + findingsList(d.findings, 3) + "</div></div>" +
       '<div class="two">' +
-        '<div class="card"><div class="card-head">Top sources by failed logins</div>' +
-          counterTable(s.topFailedIps, "Source IP", "No failures recorded.") + "</div>" +
-        '<div class="card"><div class="card-head">Most targeted accounts</div>' +
-          counterTable(s.topFailedUsers, "Account", "No failures recorded.") + "</div>" +
+        '<div class="card"><div class="card-head">Top sources' +
+          '<span class="hint">failed logins per address</span></div>' +
+          countTable(d.sources.slice(0, 5), "source", "No failures recorded.") + "</div>" +
+        '<div class="card"><div class="card-head">Top accounts' +
+          '<span class="hint">failed logins per name</span></div>' +
+          countTable(d.accounts.slice(0, 5), "account", "No failures recorded.") + "</div>" +
       "</div>";
   }
 
   function renderFindings() {
     var d = state.data;
-    var body = d.findings.length
-      ? findingsTable(d.findings)
-      : '<p class="empty-state">Nothing crossed the threshold. Lower the threshold or widen the window to see more.</p>';
-
     $("view-findings").innerHTML =
-      '<div class="card"><div class="card-head">Findings<span class="hint">window ' +
-        d.meta.window + " min · threshold " + d.meta.threshold + "</span></div>" +
-        body + "</div>" +
-      '<div class="card"><div class="card-head">What these mean</div>' +
-        '<div class="method">' +
+      '<div class="card"><div class="card-head">Findings' +
+        '<span class="hint">≥ ' + d.meta.threshold + " failures / " + d.meta.window + " min</span></div>" +
+        '<div class="card-body" style="padding-top:12px">' + findingsList(d.findings) + "</div></div>" +
+      '<div class="card"><div class="card-head">What these mean</div><div class="method">' +
         "<p><code>brute_force</code> counts the most failures any single source produced inside the window. " +
         "It is the shape of password guessing, not proof of it.</p>" +
-        "<p><code>success_after_failures</code> fires when a source failed repeatedly and then logged in successfully. " +
-        "It only counts failures inside the window immediately before the success, because a workstation that " +
-        "mistypes a password all day is not a compromise.</p>" +
-        "<p><code>account_brute_force</code> counts failures per account instead of per source, so guessing that is " +
-        "spread across several addresses still adds up. It is only reported when more than one source took part; a " +
-        "single source hammering one account is already the burst above.</p>" +
-        "<p><code>password_spray</code> fires when one source fails against many different accounts inside the window: " +
-        "one attempt per name so no account locks out, which only the number of distinct names gives away.</p>" +
+        "<p><code>account_brute_force</code> counts failures per account instead of per source, so guessing " +
+        "spread across several addresses still adds up. It is reported when more than one source took part; " +
+        "a single source hammering one account is already the burst above.</p>" +
+        "<p><code>password_spray</code> fires when one source fails against many different accounts inside the " +
+        "window: one attempt per name so no account locks out, which only the number of distinct names gives away.</p>" +
+        "<p><code>success_after_failures</code> fires when a source failed repeatedly and then logged in " +
+        "successfully, counting only the failures inside the window immediately before the success.</p>" +
         "</div></div>";
+  }
+
+  function renderSources() {
+    var rows = state.data.sources;
+    $("view-sources").innerHTML =
+      '<div class="card"><div class="card-head">All sources<span class="hint">' +
+        num(rows.length) + " distinct addresses</span></div>" +
+        (rows.length ? countTable(rows, "source", "") :
+          '<p class="empty-state">No sources parsed.</p>') + "</div>";
+  }
+
+  function renderAccounts() {
+    var rows = state.data.accounts;
+    $("view-accounts").innerHTML =
+      '<div class="card"><div class="card-head">All accounts<span class="hint">' +
+        num(rows.length) + " distinct names</span></div>" +
+        (rows.length ? countTable(rows, "account", "") :
+          '<p class="empty-state">No accounts parsed.</p>') + "</div>";
   }
 
   function filteredEntries() {
@@ -285,7 +425,7 @@
     var slice = rows.slice(start, start + state.pageSize);
 
     var body = slice.length
-      ? "<table><thead><tr><th>Line</th><th>Timestamp</th><th>User</th><th>Source IP</th>" +
+      ? "<table><thead><tr><th>Line</th><th>Timestamp</th><th>Account</th><th>Source</th>" +
         "<th>Result</th><th>Format</th></tr></thead><tbody>" +
         slice.map(function (entry) {
           return '<tr><td class="mono">' + entry.line + "</td>" +
@@ -299,17 +439,16 @@
       : '<p class="empty-state">No events match this filter.</p>';
 
     $("view-inspector").innerHTML =
-      '<div class="card">' +
-        '<div class="card-head">Parsed events<span class="hint">' + num(rows.length) +
-          " of " + num(state.data.entries.length) + " shown</span></div>" +
+      '<div class="card"><div class="card-head">Parsed events<span class="hint">' +
+        num(rows.length) + " of " + num(state.data.entries.length) + " shown</span></div>" +
         '<div class="toolbar">' +
-          '<input class="search" id="inspSearch" placeholder="filter by user, ip, result…" value="' + esc(state.search) + '">' +
+          '<input class="search" id="inspSearch" placeholder="filter by account, source, result…" value="' +
+            esc(state.search) + '">' +
           '<div class="seg" id="inspSeg">' +
             '<button data-result="all" class="' + (state.resultFilter === "all" ? "on" : "") + '">all</button>' +
             '<button data-result="SUCCESS" class="' + (state.resultFilter === "SUCCESS" ? "on" : "") + '">success</button>' +
             '<button data-result="FAILED" class="' + (state.resultFilter === "FAILED" ? "on" : "") + '">failed</button>' +
-          "</div>" +
-        "</div>" +
+          "</div></div>" +
         body +
         '<div class="pager"><span>page ' + (state.page + 1) + " / " + pages + "</span>" +
           '<span><button id="prevPage"' + (state.page === 0 ? " disabled" : "") + ">prev</button> " +
@@ -344,26 +483,6 @@
     });
   }
 
-  function renderSources() {
-    var rows = state.data.sources;
-    var body = rows.length
-      ? "<table><thead><tr><th>Source IP</th><th>Failed</th><th>Successful</th><th>Share of failures</th></tr></thead><tbody>" +
-        rows.map(function (row) {
-          var share = state.data.summary.failed
-            ? Math.round((row[1] / state.data.summary.failed) * 1000) / 10
-            : 0;
-          return "<tr><td><code>" + esc(row[0]) + "</code></td>" +
-            '<td class="mono">' + row[1] + "</td>" +
-            '<td class="mono">' + row[2] + "</td>" +
-            '<td class="mono">' + share + "%</td></tr>";
-        }).join("") + "</tbody></table>"
-      : '<p class="empty-state">No sources parsed.</p>';
-
-    $("view-sources").innerHTML =
-      '<div class="card"><div class="card-head">All sources<span class="hint">' +
-        num(rows.length) + " distinct addresses</span></div>" + body + "</div>";
-  }
-
   function renderMalformed() {
     var rows = state.data.malformed || [];
     var body = rows.length
@@ -385,37 +504,31 @@
   var METHOD = '<div class="card"><div class="card-head">Method</div><div class="method">' +
     "<h3>One engine, one set of rules</h3>" +
     "<p>The browser never parses the log itself. It posts the text to the Python engine running on your " +
-    "machine, and the same code that powers the command line produces every number you see here. There is " +
-    "no second implementation to drift out of sync.</p>" +
+    "machine, and the same code that powers the command line produces every number here.</p>" +
+    "<h3>Detection</h3>" +
+    "<ul><li><code>brute_force</code>: at least <em>threshold</em> failures from one source inside any " +
+    "<em>window</em> of minutes.</li>" +
+    "<li><code>account_brute_force</code>: at least <em>threshold</em> failures against one account inside " +
+    "the window, counted across every source.</li>" +
+    "<li><code>password_spray</code>: one source failing against at least five different accounts inside " +
+    "the window.</li>" +
+    "<li><code>success_after_failures</code>: at least <em>threshold</em> failures from one source in the " +
+    "window immediately before a successful login.</li></ul>" +
+    "<p>The defaults are five failures inside two minutes, set in one place at the top of " +
+    "<code>logsentry/analysis.py</code>. The two boxes in the header re-run the analysis with whatever you " +
+    "type, so you can watch a finding appear and disappear as you tighten them.</p>" +
     "<h3>Validation, not just matching</h3>" +
-    "<p>The obvious regex uses <code>\\d+</code> everywhere, and it accepts <code>2026-13-45 99:99:99</code> " +
-    "and <code>192.168.1.300</code>. Those are not log entries, they are corruption, and a parser that accepts " +
-    "them produces a summary nobody should trust. Every field is bounded: month 01-12, day 01-31, hour 00-23, " +
-    "minute and second 00-59, each IPv4 octet capped at 255. For sshd, an impossible date such as " +
-    "<code>Feb 31</code> is rejected when the timestamp is built.</p>" +
+    "<p>Every field of every line is bounded: month 01-12, day 01-31, hour 00-23, minute and second 00-59, " +
+    "each IPv4 octet capped at 255, and an impossible sshd date such as <code>Feb 31</code> is rejected when " +
+    "the timestamp is built. A parser that accepts corruption produces a summary nobody should trust.</p>" +
     "<h3>Formats</h3>" +
     "<p><code>custom</code>: <code>2026-12-20 08:14:02 user=ahmed ip=192.168.1.24 result=SUCCESS</code></p>" +
     "<p><code>sshd</code>: <code>Dec 20 02:13:08 web01 sshd[9000]: Failed password for invalid user admin " +
     "from 192.168.1.66 port 51000 ssh2</code></p>" +
-    "<p>Detection runs per line, so a file that mixes both parses without being told what is in it. Syslog " +
-    "timestamps carry no year; the engine supplies the current year.</p>" +
-    "<h3>Detection</h3>" +
-    "<ul><li><code>brute_force</code>: at least <em>threshold</em> failures from one source inside any " +
-    "<em>window</em> of minutes.</li>" +
-    "<li><code>success_after_failures</code>: at least <em>threshold</em> failures from one source in the " +
-    "window immediately before a successful login.</li>" +
-    "<li><code>account_brute_force</code>: at least <em>threshold</em> failures against one account inside the " +
-    "window, counted across every source.</li>" +
-    "<li><code>password_spray</code>: one source failing against at least five different accounts inside the " +
-    "window.</li></ul>" +
-    "<p>The defaults are five failures inside two minutes, set in one place at the top of " +
-    "<code>logsentry/analysis.py</code> and overridable with <code>--window</code> and <code>--threshold</code>. " +
-    "The right numbers depend on the environment: five failures in two minutes is loud on a small office " +
-    "network and unremarkable on a shared jump host.</p>" +
     "<h3>Privacy</h3>" +
-    "<p>The server binds to 127.0.0.1 and serves one page. Your log is posted to your own machine, parsed in " +
-    "memory and never written to disk or sent anywhere. History is kept in this browser's local storage and " +
-    "never leaves it.</p></div></div>";
+    "<p>The server binds to 127.0.0.1 and serves this one page. Your log is posted to your own machine, " +
+    "parsed in memory and never written to disk or sent anywhere. Recent runs stay in this browser's local " +
+    "storage and never leave it.</p></div></div>";
 
   function renderMethod() {
     $("view-method").innerHTML = METHOD;
@@ -427,7 +540,7 @@
     $("btnExport").disabled = !hasData;
 
     if (!hasData) {
-      ["overview", "findings", "inspector", "sources", "malformed"].forEach(function (name) {
+      ["overview", "findings", "sources", "accounts", "inspector", "malformed"].forEach(function (name) {
         $("view-" + name).hidden = true;
       });
       $("view-method").hidden = state.view !== "method";
@@ -441,8 +554,9 @@
 
     renderOverview();
     renderFindings();
-    renderInspector();
     renderSources();
+    renderAccounts();
+    renderInspector();
     renderMalformed();
     renderMethod();
 
@@ -457,11 +571,12 @@
   }
 
   function setView(name) {
+    if (!VIEW_TITLES[name]) name = "overview";
     state.view = name;
-    $("viewTitle").textContent = VIEW_TITLES[name] || "Overview";
+    $("viewTitle").textContent = VIEW_TITLES[name];
+    $("viewEyebrow").textContent = VIEW_EYEBROWS[name] || "report";
 
-    var order = ["overview", "findings", "inspector", "sources", "malformed", "method"];
-    order.forEach(function (view) {
+    Object.keys(VIEW_TITLES).forEach(function (view) {
       var node = $("view-" + view);
       if (!node) return;
       node.hidden = view !== name || (view !== "method" && !state.data);
@@ -483,9 +598,7 @@
       return;
     }
     var reader = new FileReader();
-    reader.onload = function () {
-      requestAnalysis(String(reader.result), file.name);
-    };
+    reader.onload = function () { requestAnalysis(String(reader.result), file.name); };
     reader.onerror = function () { toast("Could not read that file.", true); };
     reader.readAsText(file);
   }
@@ -567,14 +680,32 @@
     }
   });
 
+  /* opening one finding's evidence */
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-finding]");
+    if (!button) return;
+    var index = Number(button.dataset.finding);
+    state.open = state.open === index ? null : index;
+    renderFindings();
+    if (state.view !== "findings" && state.open !== null) setView("findings");
+  });
+
   renderHistory();
   renderMethod();
   setView("overview");
 
-  /* Deep links, handy for demos and screenshots: ?sample=custom&view=findings */
+  /* Deep links, handy for demos and screenshots:
+   *   /?sample=custom&view=findings&finding=0 */
   var params = new URLSearchParams(window.location.search);
   var sampleParam = params.get("sample");
   var viewParam = params.get("view");
+  var findingParam = params.get("finding");
+  if (params.get("window")) $("windowInput").value = params.get("window");
+  if (params.get("threshold")) $("thresholdInput").value = params.get("threshold");
   if (viewParam && VIEW_TITLES[viewParam]) setView(viewParam);
+  if (findingParam !== null && findingParam !== "") {
+    state.open = Number(findingParam);
+    state.deepOpen = Number(findingParam);
+  }
   if (sampleParam) loadSample(sampleParam === "sshd" ? "sshd" : "custom");
 })();

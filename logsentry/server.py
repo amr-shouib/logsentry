@@ -67,8 +67,15 @@ def analyse(text: str, fmt: str = "auto", window: int = DEFAULT_WINDOW_MINUTES,
         key=lambda row: (-row[1], -row[2], row[0]),
     )
     accounts = sorted(
-        ([user, analyzer.failures_by_user.get(user, 0)] for user in analyzer.users),
-        key=lambda row: (-row[1], row[0]),
+        (
+            [
+                user,
+                analyzer.failures_by_user.get(user, 0),
+                analyzer.successes_by_user.get(user, 0),
+            ]
+            for user in analyzer.users
+        ),
+        key=lambda row: (-row[1], -row[2], row[0]),
     )
 
     raw_summary = analyzer.summary(top=top)
@@ -95,10 +102,13 @@ def analyse(text: str, fmt: str = "auto", window: int = DEFAULT_WINDOW_MINUTES,
                 "kind": f.kind,
                 "severity": f.severity,
                 "ip": f.ip,
+                "user": f.user,
                 "count": f.count,
+                "sources": f.sources,
                 "firstSeen": f.first_seen.isoformat(sep=" "),
                 "lastSeen": f.last_seen.isoformat(sep=" "),
                 "detail": f.detail,
+                "events": [moment.isoformat(sep=" ") for moment in f.events],
             }
             for f in findings
         ],
@@ -110,6 +120,7 @@ def analyse(text: str, fmt: str = "auto", window: int = DEFAULT_WINDOW_MINUTES,
             "format": fmt,
             "window": window,
             "threshold": threshold,
+            "sprayAccounts": analyzer.spray_accounts,
             "top": top,
             "elapsedMs": elapsed_ms,
             "lines": analyzer.total_lines,
