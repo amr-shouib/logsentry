@@ -49,6 +49,20 @@
 
   var MOTION = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  /* A static export carries its answers with it; a served app asks the engine. */
+  var STATIC = window.LOGSENTRY_STATIC || null;
+
+  function staticRun(windowMinutes, threshold) {
+    if (!STATIC) return null;
+    var best = null;
+    var bestCost = Infinity;
+    STATIC.runs.forEach(function (run) {
+      var cost = Math.abs(run.threshold - threshold) * 10 + Math.abs(run.window - windowMinutes);
+      if (cost < bestCost) { bestCost = cost; best = run; }
+    });
+    return best;
+  }
+
   function $(id) { return document.getElementById(id); }
 
   function esc(value) {
@@ -143,6 +157,29 @@
   /* ---------------- analysis request ---------------- */
 
   function requestAnalysis(text, name) {
+    if (STATIC) {
+      var wanted = staticRun(Number($("windowInput").value) || 2,
+                             Number($("thresholdInput").value) || 5);
+      if (!wanted) return Promise.resolve();
+      state.data = wanted.payload;
+      state.text = "";
+      state.name = STATIC.file;
+      state.page = 0;
+      state.search = "";
+      state.resultFilter = "all";
+      state.open = state.deepOpen === null ? null : state.deepOpen;
+      state.deepOpen = null;
+      $("windowInput").value = wanted.window;
+      $("thresholdInput").value = wanted.threshold;
+      renderAll();
+      toast("Static export · rule " + wanted.threshold + " / " + wanted.window +
+            " min · " + wanted.payload.findings.length + " finding(s)");
+      if (state.freezeAt !== null) {
+        setTimeout(function () { freezeAnimations(state.freezeAt); }, 60);
+      }
+      return Promise.resolve();
+    }
+
     var body = {
       text: text,
       format: $("formatSel").value,
@@ -704,6 +741,7 @@
   }
 
   function loadSample(which) {
+    if (STATIC) { requestAnalysis(null, STATIC.file); return; }
     fetch("/api/sample?name=" + encodeURIComponent(which))
       .then(function (response) { return response.text(); })
       .then(function (text) {
@@ -759,6 +797,12 @@
   $("btnSample").addEventListener("click", function () { loadSample("custom"); });
   $("btnSample2").addEventListener("click", function () { loadSample("custom"); });
   $("btnExport").addEventListener("click", exportJson);
+  if (STATIC) {
+    ["btnOpen", "btnOpen2"].forEach(function (id) { $(id).hidden = true; });
+    $("formatSel").hidden = true;
+    document.addEventListener("dragover", function (event) { event.preventDefault(); });
+    document.addEventListener("drop", function (event) { event.preventDefault(); });
+  }
   $("themeToggle").addEventListener("click", function () {
     setTheme(currentTheme() === "dark" ? "light" : "dark");
   });
@@ -788,7 +832,7 @@
   });
 
   document.addEventListener("paste", function (event) {
-    if (state.data) return;
+    if (STATIC || state.data) return;
     var text = (event.clipboardData || window.clipboardData).getData("text");
     if (text && text.trim().length > 20) {
       event.preventDefault();
@@ -801,14 +845,11 @@
     if (!button) return;
     var index = Number(button.dataset.finding);
     state.open = state.open === index ? null : index;
-    if (state.view === "findings") {
-      renderFindings();
-      startCounters($("view-findings"));
-    } else {
-      renderOverview();
-      startCounters($("view-overview"));
-      setView("findings");
-    }
+    renderOverview();
+    renderFindings();
+    startCounters($("view-overview"));
+    startCounters($("view-findings"));
+    if (state.view !== "findings") setView("findings");
   });
 
   renderHistory();
@@ -836,5 +877,6 @@
     /* freeze the real animations at a chosen moment, for a still frame */
     state.freezeAt = Number(freezeParam) || 0;
   }
-  if (sampleParam) loadSample(sampleParam === "sshd" ? "sshd" : "custom");
+  if (STATIC) requestAnalysis(null, STATIC.file);
+  else if (sampleParam) loadSample(sampleParam === "sshd" ? "sshd" : "custom");
 })();

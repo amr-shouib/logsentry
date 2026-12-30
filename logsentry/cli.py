@@ -51,6 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="print read time and lines per second")
     parser.add_argument("--serve", action="store_true",
                         help="start the local web interface in your browser")
+    parser.add_argument("--export", metavar="DIR",
+                        help="write a static, server-free copy of the web app into DIR, "
+                             "with the analysis precomputed by this engine")
     parser.add_argument("--port", type=int, default=8765,
                         help="port for --serve (default: 8765)")
     parser.add_argument("--no-browser", action="store_true",
@@ -66,6 +69,18 @@ def main(argv: list[str] | None = None) -> int:
         from .server import serve
 
         return serve(port=args.port, open_browser=not args.no_browser)
+
+    if args.export:
+        from .static_export import export
+
+        try:
+            summary = export(args.export, args.path, top=args.top)
+        except OSError as exc:
+            print(f"logsentry: cannot write {args.export}: {exc}", file=sys.stderr)
+            return 1
+        print(f"static app written to {summary['directory']} "
+              f"({summary['runs']} precomputed runs, {summary['bytes']:,} bytes)")
+        return 0
 
     if args.window <= 0:
         print("logsentry: --window must be greater than zero", file=sys.stderr)
