@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LogSentry — repeated failed logins</title>
+<link rel="stylesheet" href="css/styles.css" />
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("logsentry.theme");
+      if (saved) document.documentElement.setAttribute("data-theme", saved);
+    } catch (error) { /* storage blocked: the media query decides */ }
+  })();
+</script>
+</head>
+<body>
+<div class="atmosphere" aria-hidden="true">
+  <span class="glow glow-a"></span>
+  <span class="glow glow-b"></span>
+  <span class="glow glow-c"></span>
+</div>
+
+<div class="app">
+
+  <header class="top glass">
+    <div class="brandline">
+      <div class="brand">
+        <span class="mark">◆</span>
+        <span class="name">LogSentry</span>
+        <span class="week">week 2</span>
+      </div>
+      <div class="titles">
+        <p class="eyebrow" id="viewEyebrow">report</p>
+        <h1 id="viewTitle">Overview</h1>
+        <p class="sub" id="viewSub">No log loaded yet</p>
+      </div>
+    </div>
+
+    <div class="rulebox">
+      <div class="rule-line">
+        <span class="rule-k">rule</span>
+        <span class="rule-v">
+          <span class="sym">≥</span>
+          <input id="thresholdInput" type="number" min="1" max="999" value="5" aria-label="failure threshold" />
+          <span class="word">failures</span>
+          <span class="sym">/</span>
+          <input id="windowInput" type="number" min="1" max="1440" value="2" aria-label="window minutes" />
+          <span class="word">min</span>
+        </span>
+      </div>
+      <div class="rule-actions">
+        <select id="formatSel" aria-label="log format">
+          <option value="auto">auto</option>
+          <option value="custom">custom</option>
+          <option value="sshd">sshd</option>
+        </select>
+        <button class="btn" id="btnSample">Load sample</button>
+        <button class="btn" id="btnOpen">Open log</button>
+        <button class="btn strong" id="btnExport" disabled>Export JSON</button>
+        <button class="btn icon" id="themeToggle" aria-label="Switch light or dark theme">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-view="overview">Overview</button>
+    <button class="tab" data-view="findings">Findings<span class="badge" id="navFindings" hidden>0</span></button>
+    <button class="tab" data-view="sources">Sources</button>
+    <button class="tab" data-view="accounts">Accounts</button>
+    <button class="tab" data-view="inspector">Events</button>
+    <button class="tab" data-view="malformed">Malformed<span class="badge quiet" id="navMalformed" hidden>0</span></button>
+    <button class="tab" data-view="method">Method</button>
+  </nav>
+
+  <div class="history" id="historyList"></div>
+
+  <input type="file" id="fileInput" accept=".log,.txt,.json" hidden />
+
+  <div class="dropzone glass" id="dropzone">
+    <h2>Drop an authentication log here</h2>
+    <p>or <button class="linkish" id="btnOpen2">choose a file</button>, paste text with <kbd>Ctrl</kbd>+<kbd>V</kbd>,
+      or <button class="linkish" id="btnSample2">load the sample log</button>.</p>
+    <p class="dz-note">Parsing and detection run in the local Python engine. Nothing is uploaded anywhere.</p>
+  </div>
+
+  <section class="view" id="view-overview" hidden></section>
+  <section class="view" id="view-findings" hidden></section>
+  <section class="view" id="view-sources" hidden></section>
+  <section class="view" id="view-accounts" hidden></section>
+  <section class="view" id="view-inspector" hidden></section>
+  <section class="view" id="view-malformed" hidden></section>
+  <section class="view" id="view-method" hidden></section>
+
+  <footer class="foot">
+    <span>LogSentry <span id="versionTag">1.3.0</span> · window and threshold come from logsentry/analysis.py</span>
+    <span>generated sample data only</span>
+  </footer>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="static-data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
