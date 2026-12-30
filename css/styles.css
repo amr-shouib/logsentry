@@ -106,7 +106,7 @@ code, .mono { font-family: var(--mono); letter-spacing: 0; }
 .app {
   position: relative;
   z-index: 1;
-  max-width: 1320px;
+  max-width: 1560px;
   margin: 0 auto;
   padding: 22px 26px 40px;
   display: flex;

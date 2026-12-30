@@ -845,14 +845,11 @@
     if (!button) return;
     var index = Number(button.dataset.finding);
     state.open = state.open === index ? null : index;
-    if (state.view === "findings") {
-      renderFindings();
-      startCounters($("view-findings"));
-    } else {
-      renderOverview();
-      startCounters($("view-overview"));
-      setView("findings");
-    }
+    renderOverview();
+    renderFindings();
+    startCounters($("view-overview"));
+    startCounters($("view-findings"));
+    if (state.view !== "findings") setView("findings");
   });
 
   renderHistory();
