@@ -140,8 +140,19 @@ the pattern, the counts and the timing, and leaves the judgement to the analyst.
 ## The web app
 
 The week 2 deliverable is the served app. It is the same server as week 1, with
-week 2's detection as a real screen and a new look: paper, hairlines, serif
-headings, monospace data. The dark dashboard of week 1 is gone.
+week 2's detection as a real screen and a new look: a dark glass console over a
+deep gradient, translucent panels with real backdrop blur and hairline borders,
+one violet accent, monospace figures in tabular alignment, and motion that
+explains rather than decorates. Week 1's dark blue dashboard and the paper
+report's stacked cards are both gone.
+
+Motion, all of it short and easing out: finding rows rise in on a 55ms stagger,
+the burst timelines draw their ticks in, the four headline numbers count up
+once, the share bars grow, and a re-run fades the new result in. The evidence
+tables never animate, nothing moves while you scan, and
+`prefers-reduced-motion: reduce` turns all of it off. The theme toggle in the
+header switches between the dark and the light variant, and both are built from
+the same structure.
 
 ```bash
 python3 -m logsentry --serve
@@ -185,10 +196,11 @@ first finding's evidence.
 `--html logsentry-report.html` writes one self-contained file: inline CSS, inline
 SVG, no JavaScript, no web fonts, no network request. It opens offline and prints.
 
-It carries the same look as the app rather than week 1's dark dashboard: a light
-case file, one column, a summary strip, one card per finding with a severity tag
-and the same dot-per-failure timeline, then the top sources and top accounts.
-Every number in it comes from the same analysis as the text report.
+It is the print-friendly export, deliberately light and flat: one column, a
+summary strip, one card per finding with a severity tag and the same
+dot-per-failure timeline, then the top sources and top accounts. The served app
+is the product; this file is what you hand to someone or print. Every number in
+it comes from the same analysis as the text report.
 
 ## Supported formats
 
